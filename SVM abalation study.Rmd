@@ -1,0 +1,113 @@
+---
+title: "svm_ablation_study"
+author: "Dhruv"
+date: "2026-03-31"
+output: html_document
+---
+```{r}
+
+
+# ==============================================================================
+# SVM FEATURE ABLATION STUDY
+# ==============================================================================
+
+library(caret)
+library(kernlab)
+library(dplyr)
+library(ggplot2)
+
+# Setup workspace and output directory
+# Note: Modify this path if running locally with your own data
+# setwd("path/to/your/working/directory")
+dir.create("SVM_Results", showWarnings = FALSE)
+
+# ==============================================================================
+# 1. DATA LOAD (Using Synthetic Data for Public Demonstration)
+# ==============================================================================
+cat("Generating synthetic dataset for demonstration...\n")
+
+# To use your own data, comment out this block and load your .csv file
+set.seed(42)
+dummy_classes <- factor(sample(c("Class_A", "Class_B"), 200, replace = TRUE))
+dummy_features <- matrix(rnorm(200 * 500), nrow = 200, ncol = 500)
+colnames(dummy_features) <- paste0("Feature_", 1:500)
+
+# Combine into a single dataframe where column 1 is the target variable
+master_data <- data.frame(Target = dummy_classes, dummy_features)
+
+# ==============================================================================
+# 2. DATA SPLIT (70:30)
+# ==============================================================================
+set.seed(123)
+train_index <- createDataPartition(master_data[, 1], p = 0.7, list = FALSE)
+
+X_train <- as.matrix(master_data[train_index, -1])
+Y_train <- as.factor(master_data[train_index, 1])
+X_test  <- as.matrix(master_data[-train_index, -1])
+Y_test  <- as.factor(master_data[-train_index, 1])
+
+# ==============================================================================
+# 3. INITIAL FEATURE RANKING
+# ==============================================================================
+cat("Calculating baseline feature importance...\n")
+
+# Train baseline linear SVM to rank features by absolute weight
+base_svm <- train(x = X_train, y = Y_train, 
+                  method = "svmLinear", 
+                  trControl = trainControl(method = "none"))
+
+vi <- varImp(base_svm)$importance
+vi$Feature <- rownames(vi)
+ranked_features <- vi$Feature[order(-vi[, 1])] 
+
+# ==============================================================================
+# 4. ABLATION LOOP
+# ==============================================================================
+# Define how many top features to remove at each step
+remove_sequence <- c(10, 20, 30, 40, 50, seq(100, 450, by = 50))
+ablation_results <- data.frame(Top_Features_Removed = numeric(), Accuracy = numeric())
+
+cat("Starting Ablation Loop. Testing accuracy drops...\n")
+
+# Iteratively remove top features, retrain, and record accuracy decay
+for (n in remove_sequence) {
+  features_to_drop <- ranked_features[1:n]
+  remaining_features <- setdiff(colnames(X_train), features_to_drop)
+  
+  X_train_sub <- X_train[, remaining_features]
+  X_test_sub  <- X_test[, remaining_features]
+  
+  weak_svm <- train(x = X_train_sub, y = Y_train, 
+                    method = "svmLinear", 
+                    trControl = trainControl(method = "none"))
+  
+  preds <- predict(weak_svm, X_test_sub)
+  acc <- mean(preds == Y_test)
+  
+  ablation_results <- rbind(ablation_results, 
+                            data.frame(Top_Features_Removed = n, Accuracy = acc))
+  
+  cat("Removed Top", n, "features. Remaining:", length(remaining_features), "| Accuracy:", round(acc * 100, 2), "%\n")
+}
+
+# ==============================================================================
+# 5. EXPORT & VISUALIZATION
+# ==============================================================================
+write.csv(ablation_results, "SVM_Results/SVM_Ablation_Results.csv", row.names = FALSE)
+
+ablation_plot <- ggplot(ablation_results, aes(x = Top_Features_Removed, y = Accuracy)) +
+  geom_line(color = "#F47A74", linewidth = 1.2) + 
+  geom_point(color = "#4981BF", size = 3) +
+  scale_y_continuous(labels = scales::percent) +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+        axis.title = element_text(face = "bold")) +
+  labs(title = "SVM Ablation: Impact of Removing Top Predictive Features",
+       x = "Number of Top Features Removed",
+       y = "Model Accuracy")
+
+ggsave("SVM_Results/SVM_Ablation_Decay_Curve.jpg", plot = ablation_plot, width = 8, height = 6, dpi = 300)
+cat("Ablation study complete. Results and plot saved to SVM_Results folder.\n")
+
+
+```
